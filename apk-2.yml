@@ -1,0 +1,238 @@
+name: APK
+on: [workflow_dispatch, push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Proje olustur ve derle
+        run: |
+          set -e
+          mkdir -p proj && cd proj
+          mkdir -p "$(dirname app/build.gradle)"
+          cat > app/build.gradle <<'EOF_FILE'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'tr.gov.meb.cankiri.erasmus'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'tr.gov.meb.cankiri.erasmus'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              buildTypes { release { minifyEnabled false } }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          dependencies {
+              implementation 'androidx.webkit:webkit:1.11.0'
+              implementation 'androidx.appcompat:appcompat:1.7.0'
+          }
+          EOF_FILE
+          mkdir -p "$(dirname app/src/main/AndroidManifest.xml)"
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+              <application
+                  android:label="Çankırı Erasmus+"
+                  android:icon="@drawable/ic_launcher"
+                  android:allowBackup="true"
+                  android:usesCleartextTraffic="false"
+                  android:theme="@style/AppTheme">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p "$(dirname app/src/main/java/tr/gov/meb/cankiri/erasmus/MainActivity.java)"
+          cat > app/src/main/java/tr/gov/meb/cankiri/erasmus/MainActivity.java <<'EOF_FILE'
+          package tr.gov.meb.cankiri.erasmus;
+
+          import android.annotation.SuppressLint;
+          import android.app.Activity;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.print.PrintAttributes;
+          import android.print.PrintManager;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.Toast;
+          import androidx.appcompat.app.AppCompatActivity;
+          import androidx.webkit.WebViewAssetLoader;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+
+          public class MainActivity extends AppCompatActivity {
+              private static final int PICK = 1001;
+              private WebView web;
+              private ValueCallback<Uri[]> filePicker;
+
+              @SuppressLint({"SetJavaScriptEnabled"})
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  web = new WebView(this);
+                  setContentView(web);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setAllowFileAccess(false);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
+                      .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                          return loader.shouldInterceptRequest(r.getUrl());
+                      }
+                      @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          Uri u = r.getUrl();
+                          if ("appassets.androidplatform.net".equals(u.getHost())) return false;
+                          try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) { }
+                          return true;
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+                          if (filePicker != null) filePicker.onReceiveValue(null);
+                          filePicker = cb;
+                          try { startActivityForResult(p.createIntent(), PICK); }
+                          catch (Exception e) { filePicker = null; return false; }
+                          return true;
+                      }
+                  });
+                  web.addJavascriptInterface(new Bridge(), "AndroidBridge");
+                  web.loadUrl("https://appassets.androidplatform.net/assets/index.html");
+              }
+
+              @Override protected void onActivityResult(int req, int res, Intent data) {
+                  if (req == PICK && filePicker != null) {
+                      filePicker.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+                      filePicker = null;
+                  } else super.onActivityResult(req, res, data);
+              }
+
+              @Override public void onBackPressed() {
+                  if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+              }
+
+              class Bridge {
+                  /** JS: AndroidBridge.saveFile(ad, mime, base64) → İndirilenler klasörüne kaydeder. */
+                  @JavascriptInterface public void saveFile(final String name, final String mime, final String b64) {
+                      runOnUiThread(() -> {
+                          try {
+                              byte[] data = Base64.decode(b64, Base64.DEFAULT);
+                              String safe = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+                              Uri uri;
+                              if (Build.VERSION.SDK_INT >= 29) {
+                                  ContentValues cv = new ContentValues();
+                                  cv.put(MediaStore.Downloads.DISPLAY_NAME, safe);
+                                  cv.put(MediaStore.Downloads.MIME_TYPE, mime);
+                                  cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                                  uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                                  try (OutputStream o = getContentResolver().openOutputStream(uri)) { o.write(data); }
+                              } else {
+                                  File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                                  dir.mkdirs();
+                                  File f = new File(dir, safe);
+                                  try (FileOutputStream o = new FileOutputStream(f)) { o.write(data); }
+                                  uri = Uri.fromFile(f);
+                              }
+                              Toast.makeText(MainActivity.this, "Kaydedildi: İndirilenler/" + safe, Toast.LENGTH_LONG).show();
+                              if (Build.VERSION.SDK_INT >= 29) {
+                                  Intent v = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                  try { startActivity(Intent.createChooser(v, safe)); } catch (Exception e) { }
+                              }
+                          } catch (Exception e) {
+                              Toast.makeText(MainActivity.this, "Dosya kaydedilemedi: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                          }
+                      });
+                  }
+
+                  /** JS: AndroidBridge.printHtml(başlık, html) → Android yazdırma / PDF olarak kaydet. */
+                  @JavascriptInterface public void printHtml(final String title, final String html) {
+                      runOnUiThread(() -> {
+                          final WebView pw = new WebView(MainActivity.this);
+                          pw.setWebViewClient(new WebViewClient() {
+                              @Override public void onPageFinished(WebView v, String url) {
+                                  PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                                  PrintAttributes attrs = new PrintAttributes.Builder()
+                                      .setMediaSize(PrintAttributes.MediaSize.ISO_A4.asLandscape()).build();
+                                  pm.print(title, v.createPrintDocumentAdapter(title), attrs);
+                              }
+                          });
+                          pw.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
+                      });
+                  }
+              }
+          }
+          EOF_FILE
+          mkdir -p "$(dirname app/src/main/res/drawable/ic_launcher.xml)"
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#003399" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#FFCC00" android:pathData="M54,22l5,12h13l-10,8 4,13 -12,-8 -12,8 4,-13 -10,-8h13z"/>
+              <path android:fillColor="#FFFFFF" android:pathData="M30,78h48v6h-48z"/>
+          </vector>
+          EOF_FILE
+          mkdir -p "$(dirname app/src/main/res/values/styles.xml)"
+          cat > app/src/main/res/values/styles.xml <<'EOF_FILE'
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
+                  <item name="android:statusBarColor">#003399</item>
+                  <item name="android:navigationBarColor">#003399</item>
+                  <item name="android:windowBackground">#F3F7FE</item>
+              </style>
+          </resources>
+          EOF_FILE
+          mkdir -p "$(dirname build.gradle)"
+          cat > build.gradle <<'EOF_FILE'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF_FILE
+          mkdir -p "$(dirname gradle.properties)"
+          cat > gradle.properties <<'EOF_FILE'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=true
+          EOF_FILE
+          mkdir -p "$(dirname settings.gradle)"
+          cat > settings.gradle <<'EOF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "CankiriErasmus"
+          include ':app'
+          EOF_FILE
+          mkdir -p app/src/main/assets
+          cp ../index.html app/src/main/assets/index.html
+          gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: erasmus-apk
+          path: proj/app/build/outputs/apk/debug/app-debug.apk
