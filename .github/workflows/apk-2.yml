@@ -24,13 +24,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Android SDK kur
+      - name: Android SDK araçlarını hazırla
         uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
+
+      - name: Android SDK paketlerini kur
+        run: |
+          sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Gradle kur
         uses: gradle/actions/setup-gradle@v4
@@ -40,6 +39,8 @@ jobs:
       - name: Android projesini ZIP dosyasından çıkar
         run: |
           unzip -q Erasmus-Android-Projesi-1.zip -d source
+          echo "ZIP içeriği:"
+          find source -maxdepth 4 -type f | head -80
           test -f source/android/app/build.gradle
           test -f source/android/app/src/main/assets/index.html
 
