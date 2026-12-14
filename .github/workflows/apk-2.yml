@@ -26,6 +26,8 @@ jobs:
 
       - name: Android SDK araçlarını hazırla
         uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
       - name: Android SDK paketlerini kur
         run: |
