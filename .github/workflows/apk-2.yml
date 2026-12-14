@@ -46,14 +46,18 @@ jobs:
           test -f source/android/app/build.gradle
           test -f source/android/app/src/main/assets/index.html
 
-          # Kotlin 1.8.22, JDK7/JDK8 sınıflarını zaten içerir.
-          # Eski ayrı modülleri hariç tutarak yinelenen sınıfları önle.
+          # Eski bağımlılıkların Kotlin sürümünü proje sürümüyle eşitle.
           cat >> source/android/build.gradle <<'GRADLE'
 
 allprojects {
-    configurations.configureEach {
-        exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
-        exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+    configurations.all {
+        resolutionStrategy.eachDependency { details ->
+            if (details.requested.group == 'org.jetbrains.kotlin' &&
+                details.requested.name in ['kotlin-stdlib-jdk7', 'kotlin-stdlib-jdk8']) {
+                details.useVersion '1.8.22'
+                details.because 'Kotlin stdlib sürümleri aynı olmalı'
+            }
+        }
     }
 }
 GRADLE
