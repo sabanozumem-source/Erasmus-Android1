@@ -46,21 +46,21 @@ jobs:
           test -f source/android/app/build.gradle
           test -f source/android/app/src/main/assets/index.html
 
-          # Eski bağımlılıkların Kotlin sürümünü proje sürümüyle eşitle.
+          # Eski Kotlin stdlib bağımlılıklarını proje sürümüyle eşitle.
           cat >> source/android/build.gradle <<'GRADLE'
 
-allprojects {
-    configurations.all {
-        resolutionStrategy.eachDependency { details ->
-            if (details.requested.group == 'org.jetbrains.kotlin' &&
-                details.requested.name in ['kotlin-stdlib-jdk7', 'kotlin-stdlib-jdk8']) {
-                details.useVersion '1.8.22'
-                details.because 'Kotlin stdlib sürümleri aynı olmalı'
-            }
-        }
-    }
-}
-GRADLE
+          allprojects {
+              configurations.all {
+                  resolutionStrategy.eachDependency { details ->
+                      if (details.requested.group == 'org.jetbrains.kotlin' &&
+                          details.requested.name in ['kotlin-stdlib-jdk7', 'kotlin-stdlib-jdk8']) {
+                          details.useVersion '1.8.22'
+                          details.because 'Kotlin stdlib sürümleri aynı olmalı'
+                      }
+                  }
+              }
+          }
+          GRADLE
 
       - name: APK derle
         working-directory: source/android
