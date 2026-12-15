@@ -11212,6 +11212,26 @@ async function saveRecord(item){
  }
 }
 async function deleteRecord(id){await api('DELETE','ka121_announcements?id=eq.'+encodeURIComponent(id),undefined,'return=minimal')}
+async function migrateLegacy(){
+ if(!manager()||localStorage.getItem('ka121_announcements_migrated_v1')==='1')return;
+ let legacy=[];try{legacy=JSON.parse(localStorage.getItem('ka121_local_announcements_v80')||'[]')}catch(_){}
+ if(!Array.isArray(legacy)||!legacy.length){localStorage.setItem('ka121_announcements_migrated_v1','1');return}
+ const stateKey='ka121_announcements_migration_state_v1';let map={};try{map=JSON.parse(localStorage.getItem(stateKey)||'{}')}catch(_){}
+ const uid=await currentUserId();
+ for(const item of legacy){
+  if(!item||!String(item.title||'').trim()||!String(item.body||'').trim())continue;
+  const oldId=String(item.id||item.title+'|'+item.date);
+  if(map[oldId]?.done)continue;
+  if(!map[oldId]?.id){map[oldId]={id:crypto.randomUUID(),done:false};localStorage.setItem(stateKey,JSON.stringify(map))}
+  const id=map[oldId].id;
+  const existing=await api('GET','ka121_announcements?id=eq.'+encodeURIComponent(id)+'&select=id');
+  if(!Array.isArray(existing)||!existing.length){
+   await api('POST','ka121_announcements',{id,title:String(item.title).trim().slice(0,180),body:String(item.body).trim().slice(0,5000),audience:['all','staff','participants'].includes(item.audience)?item.audience:'all',created_by:uid,updated_by:uid,created_at:item.date||new Date().toISOString()},'return=minimal');
+  }
+  map[oldId].done=true;localStorage.setItem(stateKey,JSON.stringify(map));
+ }
+ localStorage.setItem('ka121_announcements_migrated_v1','1');
+}
 function systemNotices(){const root=el('ka121V77Announcements');if(!root)return [];try{window.ka121V77Render?.()}catch(e){}return [...root.querySelectorAll('.ka121-v77-notice')].map((n,i)=>({id:'system-'+i,title:n.querySelector('b')?.textContent||'Sistem duyurusu',body:n.querySelector('small')?.textContent||'',system:true,date:''}))}
 function clearForm(){el('ka121NoticeForm')?.reset();if(el('ka121NoticeEditId'))el('ka121NoticeEditId').value=''}
 function draw(data){
@@ -11227,7 +11247,7 @@ let current=[];
 async function render(){
  const list=el('ka121NoticeList');if(!list)return;
  list.innerHTML='<p>Duyurular sunucudan yükleniyor…</p>';
- try{current=await load();draw(current)}
+ try{current=await load();if(current.length===0&&manager())await migrateLegacy();current=await load();draw(current)}
  catch(err){list.innerHTML='<p role="alert">Duyurular yüklenemedi: '+escapeHtml(err.message)+'</p>';console.error('KA121 duyuru yükleme hatası:',err)}
 }
 window.ka121RenderNotices=render;
