@@ -11172,23 +11172,87 @@ document.addEventListener('click',e=>{if(e.target.closest('[onclick*="showPage"]
 </script>
 <script id="ka121-v80-announcements">
 (function(){'use strict';
-const KEY='ka121_local_announcements_v80';
 const el=id=>document.getElementById(id);
 const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const role=()=>String(window.KA121_ACCESS?.role||'').toLowerCase();
-const manager=()=>['admin','administrator','manager','yonetici','yönetici'].includes(role());
-const audienceOK=a=>a==='all'||(a==='staff'&&role()!=='participant')||(a==='participants'&&role()==='participant');
-function load(){try{const a=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(a)?a:[]}catch(e){return []}}
-function store(a){try{localStorage.setItem(KEY,JSON.stringify(a));return true}catch(e){alert('Duyuru tarayıcıya kaydedilemedi.');return false}}
+const manager=()=>['admin','administrator','manager','expert','uzman','yonetici','yönetici'].includes(role());
+const audienceOK=a=>a==='all'||(a==='staff'&&manager())||(a==='participants'&&role()==='participant');
+const cfg=()=>window.KA121_SUPABASE_CONFIG||{};
+const session=()=>{try{return JSON.parse(sessionStorage.getItem('ka121_supabase_email_session_v1')||'null')}catch(_){return null}};
+async function credentials(){
+ const c=cfg();let s=session();
+ if(!c.url||!c.publishableKey||!s?.access_token)throw Error('Supabase oturumu bulunamadı. Lütfen yeniden giriş yapın.');
+ if(s.expires_at&&Date.now()>s.expires_at-90000){
+  if(!s.refresh_token)throw Error('Oturum süresi doldu. Yeniden giriş yapın.');
+  const rr=await fetch(String(c.url).replace(/\/+$/,'')+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{apikey:c.publishableKey,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:s.refresh_token}),cache:'no-store'});
+  const d=await rr.json().catch(()=>({}));if(!rr.ok||!d.access_token)throw Error('Supabase oturumu yenilenemedi. Yeniden giriş yapın.');
+  s={...s,...d,expires_at:Date.now()+Math.max(30,d.expires_in||3600)*1000};sessionStorage.setItem('ka121_supabase_email_session_v1',JSON.stringify(s));
+ }
+ return {url:String(c.url).replace(/\/+$/,''),key:c.publishableKey,token:s.access_token};
+}
+async function api(method,path,payload,prefer){
+ const c=await credentials(),headers={apikey:c.key,Authorization:'Bearer '+c.token,'Content-Type':'application/json'};
+ if(prefer)headers.Prefer=prefer;
+ const r=await fetch(c.url+'/rest/v1/'+path,{method,headers,body:payload===undefined?undefined:JSON.stringify(payload),cache:'no-store'});
+ const raw=await r.text();let data=null;try{data=raw?JSON.parse(raw):null}catch(_){data=raw}
+ if(!r.ok)throw Error('Duyuru sunucusu HTTP '+r.status+': '+String(data?.message||data?.details||data||'İşlem başarısız').slice(0,220));
+ return data;
+}
+async function currentUserId(){
+ const c=await credentials();const r=await fetch(c.url+'/auth/v1/user',{headers:{apikey:c.key,Authorization:'Bearer '+c.token},cache:'no-store'});
+ const u=await r.json().catch(()=>({}));if(!r.ok||!u.id)throw Error('Giriş yapan kullanıcı doğrulanamadı. Yeniden giriş yapın.');return u.id;
+}
+async function load(){return await api('GET','ka121_announcements?select=id,title,body,audience,created_by,updated_by,created_at,updated_at&order=created_at.desc')}
+async function saveRecord(item){
+ const uid=await currentUserId();
+ if(item.id){
+  await api('PATCH','ka121_announcements?id=eq.'+encodeURIComponent(item.id),{title:item.title,body:item.body,audience:item.audience,updated_by:uid,updated_at:new Date().toISOString()},'return=minimal');
+ }else{
+  await api('POST','ka121_announcements',{title:item.title,body:item.body,audience:item.audience,created_by:uid,updated_by:uid},'return=minimal');
+ }
+}
+async function deleteRecord(id){await api('DELETE','ka121_announcements?id=eq.'+encodeURIComponent(id),undefined,'return=minimal')}
 function systemNotices(){const root=el('ka121V77Announcements');if(!root)return [];try{window.ka121V77Render?.()}catch(e){}return [...root.querySelectorAll('.ka121-v77-notice')].map((n,i)=>({id:'system-'+i,title:n.querySelector('b')?.textContent||'Sistem duyurusu',body:n.querySelector('small')?.textContent||'',system:true,date:''}))}
 function clearForm(){el('ka121NoticeForm')?.reset();if(el('ka121NoticeEditId'))el('ka121NoticeEditId').value=''}
-function render(){const list=el('ka121NoticeList');if(!list)return;const edit=el('ka121NoticeEditor');if(edit)edit.hidden=!manager();const data=[...load().filter(x=>audienceOK(x.audience)),...systemNotices()];list.innerHTML=data.length?data.map(x=>`<article class="ka121-notice-card"><h3>${escapeHtml(x.title)}</h3><div class="ka121-notice-meta">${x.system?'Otomatik sistem bildirimi':escapeHtml(new Date(x.date).toLocaleString('tr-TR'))+' · '+({'all':'Tüm kullanıcılar','staff':'Yönetici ve uzmanlar','participants':'Katılımcılar'}[x.audience]||'')}</div><p>${escapeHtml(x.body)}</p>${manager()&&!x.system?`<div class="ka121-notice-actions"><button type="button" data-notice-edit="${escapeHtml(x.id)}">Düzenle</button><button type="button" data-notice-delete="${escapeHtml(x.id)}">Sil</button></div>`:''}</article>`).join(''):'<p>Henüz duyuru bulunmuyor.</p>';
-const overview=el('ka121V77Announcements');if(overview){const custom=load().filter(x=>audienceOK(x.audience)).slice(0,2);if(custom.length){const existing=[...overview.querySelectorAll('.ka121-v80-custom')];existing.forEach(x=>x.remove());overview.insertAdjacentHTML('afterbegin',custom.map(x=>`<div class="ka121-v77-notice ka121-v80-custom"><b>${escapeHtml(x.title)}</b><small>${escapeHtml(x.body)}</small></div>`).join(''));const empty=overview.querySelector('.ka121-v77-empty');if(empty)empty.remove()}}}
+function draw(data){
+ const list=el('ka121NoticeList');if(!list)return;
+ const edit=el('ka121NoticeEditor');if(edit)edit.hidden=!manager();
+ const visible=(Array.isArray(data)?data:[]).filter(x=>audienceOK(x.audience));
+ const all=[...visible,...systemNotices()];
+ list.innerHTML=all.length?all.map(x=>'<article class="ka121-notice-card"><h3>'+escapeHtml(x.title)+'</h3><div class="ka121-notice-meta">'+(x.system?'Otomatik sistem bildirimi':escapeHtml(new Date(x.created_at||x.date).toLocaleString('tr-TR'))+' · '+({'all':'Tüm kullanıcılar','staff':'Yönetici ve uzmanlar','participants':'Katılımcılar'}[x.audience]||''))+'</div><p>'+escapeHtml(x.body)+'</p>'+(manager()&&!x.system?'<div class="ka121-notice-actions"><button type="button" data-notice-edit="'+escapeHtml(x.id)+'">Düzenle</button><button type="button" data-notice-delete="'+escapeHtml(x.id)+'">Sil</button></div>':'')+'</article>').join(''):'<p>Henüz duyuru bulunmuyor.</p>';
+ const overview=el('ka121V77Announcements');
+ if(overview){overview.querySelectorAll('.ka121-v80-custom').forEach(x=>x.remove());const custom=visible.slice(0,2);if(custom.length){overview.insertAdjacentHTML('afterbegin',custom.map(x=>'<div class="ka121-v77-notice ka121-v80-custom"><b>'+escapeHtml(x.title)+'</b><small>'+escapeHtml(x.body)+'</small></div>').join(''));const empty=overview.querySelector('.ka121-v77-empty');if(empty)empty.remove();}}
+}
+let current=[];
+async function render(){
+ const list=el('ka121NoticeList');if(!list)return;
+ list.innerHTML='<p>Duyurular sunucudan yükleniyor…</p>';
+ try{current=await load();draw(current)}
+ catch(err){list.innerHTML='<p role="alert">Duyurular yüklenemedi: '+escapeHtml(err.message)+'</p>';console.error('KA121 duyuru yükleme hatası:',err)}
+}
 window.ka121RenderNotices=render;
-document.addEventListener('submit',e=>{if(e.target?.id!=='ka121NoticeForm')return;e.preventDefault();if(!manager())return;const title=el('ka121NoticeTitle').value.trim(),body=el('ka121NoticeBody').value.trim();if(!title||!body)return;const items=load(),id=el('ka121NoticeEditId').value||('notice-'+Date.now()+'-'+Math.random().toString(36).slice(2));const next={id,title,body,audience:el('ka121NoticeAudience').value,date:new Date().toISOString()};const idx=items.findIndex(x=>x.id===id);if(idx>=0)items[idx]=next;else items.unshift(next);if(store(items)){clearForm();render()}});
-document.addEventListener('click',e=>{if(e.target?.id==='ka121NoticeCancel'){clearForm();return}const b=e.target.closest('[data-notice-edit],[data-notice-delete]');if(!b||!manager())return;const id=b.dataset.noticeEdit||b.dataset.noticeDelete;const items=load(),item=items.find(x=>x.id===id);if(!item)return;if(b.hasAttribute('data-notice-delete')){if(confirm('Bu duyuru silinsin mi?')&&store(items.filter(x=>x.id!==id)))render();return}el('ka121NoticeEditId').value=item.id;el('ka121NoticeTitle').value=item.title;el('ka121NoticeBody').value=item.body;el('ka121NoticeAudience').value=item.audience;el('ka121NoticeTitle').focus()});
+document.addEventListener('submit',async e=>{
+ if(e.target?.id!=='ka121NoticeForm')return;e.preventDefault();if(!manager())return;
+ const title=el('ka121NoticeTitle')?.value.trim()||'',body=el('ka121NoticeBody')?.value.trim()||'',audience=el('ka121NoticeAudience')?.value||'all',id=el('ka121NoticeEditId')?.value||'';
+ if(!title||!body)return;
+ const button=e.target.querySelector('button[type="submit"]');if(button){button.disabled=true;button.textContent='Kaydediliyor…'}
+ try{await saveRecord({id,title,body,audience});clearForm();await render();alert('Duyuru ortak veritabanına kaydedildi.')}
+ catch(err){alert('Duyuru kaydedilemedi: '+err.message);console.error('KA121 duyuru kayıt hatası:',err)}
+ finally{if(button){button.disabled=false;button.textContent='Duyuruyu Kaydet'}}
+});
+document.addEventListener('click',async e=>{
+ if(e.target?.id==='ka121NoticeCancel'){clearForm();return}
+ const b=e.target.closest('[data-notice-edit],[data-notice-delete]');if(!b||!manager())return;
+ const id=b.dataset.noticeEdit||b.dataset.noticeDelete,item=current.find(x=>x.id===id);if(!item)return;
+ if(b.hasAttribute('data-notice-delete')){
+  if(!confirm('Bu duyuru tüm kullanıcılardan silinsin mi?'))return;
+  b.disabled=true;try{await deleteRecord(id);await render()}catch(err){alert('Duyuru silinemedi: '+err.message);console.error(err)}finally{b.disabled=false}return;
+ }
+ el('ka121NoticeEditId').value=item.id;el('ka121NoticeTitle').value=item.title;el('ka121NoticeBody').value=item.body;el('ka121NoticeAudience').value=item.audience;el('ka121NoticeTitle').focus();
+});
 document.addEventListener('click',e=>{if(e.target.closest('[onclick*="showPage"]'))setTimeout(()=>{if(el('notifications')?.classList.contains('active'))render()},0)});
 document.addEventListener('DOMContentLoaded',render);
+document.addEventListener('ka121:permissions-changed',render);
 })();
 </script>
 
